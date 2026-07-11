@@ -147,6 +147,7 @@ COPYFILE_DISABLE=1 ditto "$APP_PATH" "$STAGING_ROOT/Applications/FnSwitch.app"
 
 PKG_ARGS=(
     --root "$STAGING_ROOT"
+    --component-plist "$SCRIPT_DIR/components.plist"
     --install-location /
     --identifier "$PACKAGE_ID"
     --version "$VERSION"

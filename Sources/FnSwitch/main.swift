@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shortcutIsDown = false
     private var standardFunctionKeys = false
     private var modeHUD: ModeHUD?
+    private var inputMonitoringItem: NSMenuItem?
+    private var permissionTimer: Timer?
     private var launchAtLoginItem: NSMenuItem?
 
     static func main() {
@@ -26,11 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         standardFunctionKeys = readPreference()
         makeMenuBarItem()
-
-        if !CGPreflightListenEventAccess() {
-            CGRequestListenEventAccess()
+        refreshInputMonitoring(requestAccess: true)
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            self?.refreshInputMonitoring()
         }
-        installEventTap()
     }
 
     private func makeMenuBarItem() {
@@ -44,24 +45,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle.target = self
         menu.addItem(toggle)
         menu.addItem(.separator())
-        let permission = NSMenuItem(title: "入力監視設定を開く", action: #selector(openInputMonitoring), keyEquivalent: "")
+        let permission = NSMenuItem(title: "入力監視を許可…", action: #selector(requestInputMonitoring), keyEquivalent: "")
         permission.target = self
+        inputMonitoringItem = permission
         menu.addItem(permission)
         let launchAtLogin = NSMenuItem(title: "ログイン時に起動", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         launchAtLogin.target = self
         launchAtLoginItem = launchAtLogin
         menu.addItem(launchAtLogin)
         updateLaunchAtLoginItem()
+        menu.addItem(.separator())
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let versionItem = NSMenuItem(title: "バージョン \(version)", action: nil, keyEquivalent: "")
+        versionItem.isEnabled = false
+        menu.addItem(versionItem)
         let quit = NSMenuItem(title: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
         statusItem.menu = menu
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        refreshInputMonitoring()
         updateLaunchAtLoginItem()
     }
 
     private func installEventTap() {
+        guard CGPreflightListenEventAccess() else { return }
+        if let eventTap, CFMachPortIsValid(eventTap) { return }
+
         let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
@@ -93,12 +104,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
 
         guard let eventTap else {
-            showPermissionAlert()
+            updateInputMonitoringItem()
             return
         }
         runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         CGEvent.tapEnable(tap: eventTap, enable: true)
+    }
+
+    private func removeEventTap() {
+        if let runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+            self.runLoopSource = nil
+        }
+        if let eventTap {
+            CGEvent.tapEnable(tap: eventTap, enable: false)
+            CFMachPortInvalidate(eventTap)
+            self.eventTap = nil
+        }
+        shortcutIsDown = false
+    }
+
+    private func refreshInputMonitoring(requestAccess: Bool = false) {
+        var allowed = CGPreflightListenEventAccess()
+        if requestAccess && !allowed {
+            allowed = CGRequestListenEventAccess()
+        }
+
+        if allowed {
+            installEventTap()
+        } else if eventTap != nil {
+            removeEventTap()
+        }
+        updateInputMonitoringItem(allowed: allowed)
+    }
+
+    private func updateInputMonitoringItem(allowed: Bool? = nil) {
+        let isAllowed = allowed ?? CGPreflightListenEventAccess()
+        inputMonitoringItem?.title = isAllowed ? "入力監視: 許可済み" : "入力監視を許可…"
+        inputMonitoringItem?.state = isAllowed ? .on : .off
     }
 
     @objc private func toggleFromMenu() { toggle() }
@@ -152,17 +196,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : "特殊機能キー (明るさ、音量…として動作)"
     }
 
-    private func showPermissionAlert() {
-        let alert = NSAlert()
-        alert.messageText = "入力監視の許可が必要です"
-        alert.informativeText = "システム設定で FnSwitch を許可し、その後アプリを起動し直してください。"
-        alert.addButton(withTitle: "設定を開く")
-        alert.addButton(withTitle: "あとで")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { openInputMonitoring() }
+    @objc private func requestInputMonitoring() {
+        refreshInputMonitoring(requestAccess: true)
+        if !CGPreflightListenEventAccess() { openInputMonitoring() }
     }
 
-    @objc private func openInputMonitoring() {
+    private func openInputMonitoring() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
         NSWorkspace.shared.open(url)
     }

@@ -95,6 +95,10 @@ BIN_DIR="$(swift build \
     --show-bin-path)"
 
 [[ -x "$BIN_DIR/FnSwitch" ]] || { print -u2 "Built executable was not found."; exit 1; }
+[[ -f "$PROJECT_DIR/Resources/AppIcon.icns" ]] || {
+    print -u2 "App icon was not found. Run scripts/create-app-icon.sh first."
+    exit 1
+}
 plutil -lint "$PROJECT_DIR/Info.plist" >/dev/null
 
 if [[ -e "$OUTPUT_PATH" && ! -O "$OUTPUT_PATH" ]]; then
@@ -104,8 +108,10 @@ if [[ -e "$OUTPUT_PATH" && ! -O "$OUTPUT_PATH" ]]; then
 fi
 rm -rf "$OUTPUT_PATH"
 mkdir -p "$OUTPUT_PATH/Contents/MacOS"
+mkdir -p "$OUTPUT_PATH/Contents/Resources"
 cp "$BIN_DIR/FnSwitch" "$OUTPUT_PATH/Contents/MacOS/FnSwitch"
 cp "$PROJECT_DIR/Info.plist" "$OUTPUT_PATH/Contents/Info.plist"
+cp "$PROJECT_DIR/Resources/AppIcon.icns" "$OUTPUT_PATH/Contents/Resources/AppIcon.icns"
 # Build outputs should not inherit Finder/quarantine metadata from the source tree.
 xattr -cr "$OUTPUT_PATH"
 

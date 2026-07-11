@@ -16,9 +16,9 @@ open dist/FnSwitch.app
 
 `build-app.sh` remains available as a compatibility entry point. Run `./scripts/build.sh --help` to see options for changing the build configuration, output path, or signing identity.
 
-On first launch, allow FnSwitch under **System Settings > Privacy & Security > Input Monitoring**, then restart the app.
+On first launch, allow FnSwitch under **System Settings > Privacy & Security > Input Monitoring**. The menu displays the current permission state and starts monitoring automatically after approval without requiring an app restart.
 
-The menu bar shows `F1` in standard function key mode and `☀︎` in special feature mode. When the mode changes, FnSwitch briefly displays the current mode in the center of the screen.
+The menu bar shows `F1` in standard function key mode and `☀︎` in special feature mode. When the mode changes, FnSwitch briefly displays the current mode in the center of the screen. The menu also displays the installed FnSwitch version.
 
 ## Build an installer package
 
@@ -28,7 +28,7 @@ Before notarizing for the first time, store your Apple notarization credentials 
 ./scripts/store-notary-credentials.sh
 ```
 
-Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.1.pkg`, submit it for notarization, staple the notarization ticket, and validate the result. The Installer window and package metadata both display version `0.1.1`.
+Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.2.pkg`, submit it for notarization, staple the notarization ticket, and validate the result. The Installer window and package metadata both display version `0.1.2`.
 
 ```sh
 ./scripts/build-installer.sh

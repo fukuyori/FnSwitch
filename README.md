@@ -1,0 +1,53 @@
+# FnSwitch
+
+[English](README.md) | [日本語](README.ja.md)
+
+FnSwitch is a macOS menu bar app that switches the function keys between two modes with `Shift + fn`:
+
+- Standard function keys: F1, F2, and so on
+- Special features: display brightness, volume, media controls, and so on
+
+## Build and run
+
+```sh
+./scripts/build.sh
+open dist/FnSwitch.app
+```
+
+`build-app.sh` remains available as a compatibility entry point. Run `./scripts/build.sh --help` to see options for changing the build configuration, output path, or signing identity.
+
+On first launch, allow FnSwitch under **System Settings > Privacy & Security > Input Monitoring**, then restart the app.
+
+The menu bar shows `F1` in standard function key mode and `☀︎` in special feature mode. When the mode changes, FnSwitch briefly displays the current mode in the center of the screen.
+
+## Build an installer package
+
+Before notarizing for the first time, store your Apple notarization credentials in the login keychain. The app-specific password is not saved in this repository.
+
+```sh
+./scripts/store-notary-credentials.sh
+```
+
+Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.0.pkg`, submit it for notarization, staple the notarization ticket, and validate the result:
+
+```sh
+./scripts/build-installer.sh
+```
+
+The package installs `FnSwitch.app` in `/Applications`. By default, the script uses these identities for Team ID `Q6GG27UYG5`:
+
+- `Developer ID Application: Noriaki Fukuyori (Q6GG27UYG5)`
+- `Developer ID Installer: Noriaki Fukuyori (Q6GG27UYG5)`
+
+Use `--no-notarize` to sign without notarizing, or `--no-sign` for an unsigned local build. Run `./scripts/build-installer.sh --help` for all available options.
+
+## Launch at login
+
+Add `FnSwitch.app` under **System Settings > General > Login Items**.
+
+## Requirements
+
+- macOS 13 or later
+- Swift 5.9 or later when building from source
+
+FnSwitch applies the keyboard preference through the `activateSettings` executable included with macOS. This is a private system executable and may change in a future macOS release.

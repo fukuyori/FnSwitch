@@ -1,0 +1,24 @@
+# macOS
+.DS_Store
+._*
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Build and distribution artifacts
+dist/
+FnSwitch.app/
+*.pkg
+*.dmg
+
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Editors
+.idea/
+.vscode/
+*.swp

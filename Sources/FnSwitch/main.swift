@@ -1,17 +1,19 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ServiceManagement
 
 private let preferenceKey = "com.apple.keyboard.fnState"
 
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var shortcutIsDown = false
     private var standardFunctionKeys = false
     private var modeHUD: ModeHUD?
+    private var launchAtLoginItem: NSMenuItem?
 
     static func main() {
         let app = NSApplication.shared
@@ -37,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateStatus()
 
         let menu = NSMenu()
+        menu.delegate = self
         let toggle = NSMenuItem(title: "切り替える (Shift + fn)", action: #selector(toggleFromMenu), keyEquivalent: "")
         toggle.target = self
         menu.addItem(toggle)
@@ -44,9 +47,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let permission = NSMenuItem(title: "入力監視設定を開く", action: #selector(openInputMonitoring), keyEquivalent: "")
         permission.target = self
         menu.addItem(permission)
+        let launchAtLogin = NSMenuItem(title: "ログイン時に起動", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        launchAtLogin.target = self
+        launchAtLoginItem = launchAtLogin
+        menu.addItem(launchAtLogin)
+        updateLaunchAtLoginItem()
         let quit = NSMenuItem(title: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
         statusItem.menu = menu
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        updateLaunchAtLoginItem()
     }
 
     private func installEventTap() {
@@ -153,6 +165,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openInputMonitoring() {
         let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!
         NSWorkspace.shared.open(url)
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+            updateLaunchAtLoginItem()
+
+            if SMAppService.mainApp.status == .requiresApproval {
+                showLaunchAtLoginApprovalAlert()
+            }
+        } catch {
+            updateLaunchAtLoginItem()
+            let alert = NSAlert()
+            alert.messageText = "ログイン時の起動設定を変更できませんでした"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    private func updateLaunchAtLoginItem() {
+        launchAtLoginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    }
+
+    private func showLaunchAtLoginApprovalAlert() {
+        let alert = NSAlert()
+        alert.messageText = "ログイン項目の承認が必要です"
+        alert.informativeText = "システム設定の「ログイン項目」で FnSwitch を許可してください。"
+        alert.addButton(withTitle: "設定を開く")
+        alert.addButton(withTitle: "あとで")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            SMAppService.openSystemSettingsLoginItems()
+        }
     }
 }
 

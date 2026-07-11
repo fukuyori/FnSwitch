@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>FnSwitch @VERSION@</title>
+    <options customize="never" require-scripts="false"/>
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" visible="false">
+        <pkg-ref id="@PACKAGE_ID@"/>
+    </choice>
+    <pkg-ref id="@PACKAGE_ID@" version="@VERSION@" onConclusion="none">FnSwitch-component.pkg</pkg-ref>
+</installer-gui-script>

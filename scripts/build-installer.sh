@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
-APP_PATH="$PROJECT_DIR/dist/FnSwitch.app"
+APP_PATH=""
 OUTPUT_PATH=""
 APP_SIGN_IDENTITY="Developer ID Application: Noriaki Fukuyori (Q6GG27UYG5)"
 INSTALLER_SIGN_IDENTITY="Developer ID Installer: Noriaki Fukuyori (Q6GG27UYG5)"
@@ -20,7 +20,7 @@ Build a macOS installer package that installs FnSwitch.app in /Applications.
 
 Options:
   --output <path>          Package output path (default: dist/FnSwitch-<version>.pkg)
-  --app <path>             App path (default: dist/FnSwitch.app)
+  --app <path>             App path (otherwise uses a temporary build output)
   --app-sign <identity>    Developer ID Application identity
   --installer-sign <id>    Developer ID Installer identity
   --notary-profile <name>  notarytool keychain profile (default: notarytool)
@@ -90,16 +90,13 @@ while (( $# > 0 )); do
 done
 
 command -v pkgbuild >/dev/null || { print -u2 "pkgbuild is required."; exit 1; }
+command -v productbuild >/dev/null || { print -u2 "productbuild is required."; exit 1; }
 if (( NOTARIZE )); then
     [[ -n "$APP_SIGN_IDENTITY" && -n "$INSTALLER_SIGN_IDENTITY" ]] || {
         print -u2 "Notarization requires both application and installer signatures."
         exit 2
     }
     command -v xcrun >/dev/null || { print -u2 "xcrun is required for notarization."; exit 1; }
-fi
-
-if [[ "$APP_PATH" != /* ]]; then
-    APP_PATH="$PWD/$APP_PATH"
 fi
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PROJECT_DIR/Info.plist")"
@@ -109,6 +106,19 @@ if [[ -z "$OUTPUT_PATH" ]]; then
     OUTPUT_PATH="$PROJECT_DIR/dist/FnSwitch-$VERSION.pkg"
 elif [[ "$OUTPUT_PATH" != /* ]]; then
     OUTPUT_PATH="$PWD/$OUTPUT_PATH"
+fi
+
+TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/FnSwitch-package.XXXXXX")"
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+if [[ -z "$APP_PATH" ]]; then
+    if (( BUILD_APP )); then
+        APP_PATH="$TEMP_DIR/FnSwitch.app"
+    else
+        APP_PATH="$PROJECT_DIR/dist/FnSwitch.app"
+    fi
+elif [[ "$APP_PATH" != /* ]]; then
+    APP_PATH="$PWD/$APP_PATH"
 fi
 
 if (( BUILD_APP )); then
@@ -126,16 +136,37 @@ fi
 mkdir -p "${OUTPUT_PATH:h}"
 rm -f "$OUTPUT_PATH"
 
+COMPONENT_PACKAGE="$TEMP_DIR/FnSwitch-component.pkg"
+DIST_FILE="$TEMP_DIR/Distribution.xml"
+STAGING_ROOT="$TEMP_DIR/root"
+
+# Package a staging copy. Passing the build output directly to pkgbuild can
+# change its ownership to root:wheel, preventing the next build from replacing it.
+mkdir -p "$STAGING_ROOT/Applications"
+COPYFILE_DISABLE=1 ditto "$APP_PATH" "$STAGING_ROOT/Applications/FnSwitch.app"
+
 PKG_ARGS=(
-    --component "$APP_PATH"
-    --install-location /Applications
+    --root "$STAGING_ROOT"
+    --install-location /
     --identifier "$PACKAGE_ID"
     --version "$VERSION"
 )
-[[ -n "$INSTALLER_SIGN_IDENTITY" ]] && PKG_ARGS+=(--sign "$INSTALLER_SIGN_IDENTITY")
 
 # Avoid packaging Finder metadata and extended attributes as AppleDouble files.
-COPYFILE_DISABLE=1 pkgbuild "${PKG_ARGS[@]}" "$OUTPUT_PATH"
+COPYFILE_DISABLE=1 pkgbuild "${PKG_ARGS[@]}" "$COMPONENT_PACKAGE"
+
+sed \
+    -e "s/@VERSION@/$VERSION/g" \
+    -e "s/@PACKAGE_ID@/$PACKAGE_ID/g" \
+    "$SCRIPT_DIR/Distribution.xml.in" > "$DIST_FILE"
+
+PRODUCT_ARGS=(
+    --distribution "$DIST_FILE"
+    --package-path "$TEMP_DIR"
+)
+[[ -n "$INSTALLER_SIGN_IDENTITY" ]] && PRODUCT_ARGS+=(--sign "$INSTALLER_SIGN_IDENTITY")
+productbuild "${PRODUCT_ARGS[@]}" "$OUTPUT_PATH"
+
 if [[ -n "$INSTALLER_SIGN_IDENTITY" ]]; then
     pkgutil --check-signature "$OUTPUT_PATH" >/dev/null
 fi

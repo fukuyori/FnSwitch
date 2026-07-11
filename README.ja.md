@@ -28,7 +28,7 @@ open dist/FnSwitch.app
 ./scripts/store-notary-credentials.sh
 ```
 
-次のコマンドでアプリのビルド、Developer ID署名、`dist/FnSwitch-0.1.0.pkg` の作成、公証、公証チケットの添付、最終検証まで実行します。
+次のコマンドでアプリのビルド、Developer ID署名、`dist/FnSwitch-0.1.1.pkg` の作成、公証、公証チケットの添付、最終検証まで実行します。Installer画面とパッケージメタデータの両方にバージョン `0.1.1` が表示されます。
 
 ```sh
 ./scripts/build-installer.sh
@@ -43,7 +43,7 @@ open dist/FnSwitch.app
 
 ## ログイン時に起動する
 
-「システム設定」→「一般」→「ログイン項目」で `FnSwitch.app` を追加してください。
+FnSwitchのメニューバーメニューで「ログイン時に起動」を選択してください。有効になると項目にチェックマークが表示されます。macOS側の承認が必要な場合は、「システム設定」→「一般」→「ログイン項目」が開くので、FnSwitchを許可してください。
 
 ## 対応環境
 

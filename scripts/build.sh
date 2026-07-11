@@ -97,6 +97,11 @@ BIN_DIR="$(swift build \
 [[ -x "$BIN_DIR/FnSwitch" ]] || { print -u2 "Built executable was not found."; exit 1; }
 plutil -lint "$PROJECT_DIR/Info.plist" >/dev/null
 
+if [[ -e "$OUTPUT_PATH" && ! -O "$OUTPUT_PATH" ]]; then
+    print -u2 "Cannot replace $OUTPUT_PATH because it is owned by another user."
+    print -u2 "Restore ownership once with: sudo chown -R \"$(id -un):$(id -gn)\" \"$OUTPUT_PATH\""
+    exit 1
+fi
 rm -rf "$OUTPUT_PATH"
 mkdir -p "$OUTPUT_PATH/Contents/MacOS"
 cp "$BIN_DIR/FnSwitch" "$OUTPUT_PATH/Contents/MacOS/FnSwitch"

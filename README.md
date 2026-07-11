@@ -28,7 +28,7 @@ Before notarizing for the first time, store your Apple notarization credentials 
 ./scripts/store-notary-credentials.sh
 ```
 
-Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.0.pkg`, submit it for notarization, staple the notarization ticket, and validate the result:
+Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.1.pkg`, submit it for notarization, staple the notarization ticket, and validate the result. The Installer window and package metadata both display version `0.1.1`.
 
 ```sh
 ./scripts/build-installer.sh
@@ -43,7 +43,7 @@ Use `--no-notarize` to sign without notarizing, or `--no-sign` for an unsigned l
 
 ## Launch at login
 
-Add `FnSwitch.app` under **System Settings > General > Login Items**.
+Choose **Launch at Login** from the FnSwitch menu bar menu. A checkmark indicates that automatic launch is enabled. If macOS requires approval, FnSwitch opens **System Settings > General > Login Items** so you can allow it.
 
 ## Requirements
 

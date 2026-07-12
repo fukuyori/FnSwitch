@@ -1,9 +1,95 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import ServiceManagement
 
 private let preferenceKey = "com.apple.keyboard.fnState"
+private let shortcutKeyCodeKey = "shortcutKeyCode"
+private let shortcutModifiersKey = "shortcutModifiers"
+
+private let relevantModifiers: CGEventFlags = [
+    .maskSecondaryFn, .maskShift, .maskControl, .maskAlternate, .maskCommand
+]
+
+struct Shortcut: Equatable {
+    var keyCode: Int64?
+    var modifiers: CGEventFlags
+
+    static let fnEsc = Shortcut(keyCode: 53, modifiers: .maskSecondaryFn)
+    static let shiftFn = Shortcut(keyCode: nil, modifiers: [.maskShift, .maskSecondaryFn])
+
+    // keyCode == nil は修飾キーのみの組み合わせ。誤爆防止のため単独修飾キーは不可。
+    var isValid: Bool {
+        if keyCode != nil { return !modifiers.isEmpty }
+        return modifiers.rawValue.nonzeroBitCount >= 2
+    }
+
+    static func load() -> Shortcut {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: shortcutModifiersKey) != nil else { return .fnEsc }
+        let modifiers = CGEventFlags(rawValue: UInt64(defaults.integer(forKey: shortcutModifiersKey)))
+            .intersection(relevantModifiers)
+        let keyCode = (defaults.object(forKey: shortcutKeyCodeKey) as? Int).map(Int64.init)
+        let shortcut = Shortcut(keyCode: keyCode, modifiers: modifiers)
+        return shortcut.isValid ? shortcut : .fnEsc
+    }
+
+    func save() {
+        let defaults = UserDefaults.standard
+        defaults.set(Int(modifiers.rawValue), forKey: shortcutModifiersKey)
+        if let keyCode {
+            defaults.set(Int(keyCode), forKey: shortcutKeyCodeKey)
+        } else {
+            defaults.removeObject(forKey: shortcutKeyCodeKey)
+        }
+    }
+
+    var displayName: String {
+        var parts: [String] = []
+        if modifiers.contains(.maskSecondaryFn) { parts.append("fn") }
+        if modifiers.contains(.maskControl) { parts.append("⌃") }
+        if modifiers.contains(.maskAlternate) { parts.append("⌥") }
+        if modifiers.contains(.maskShift) { parts.append("⇧") }
+        if modifiers.contains(.maskCommand) { parts.append("⌘") }
+        if let keyCode { parts.append(Shortcut.keyName(for: keyCode)) }
+        return parts.joined(separator: " + ")
+    }
+
+    static func keyName(for keyCode: Int64) -> String {
+        let special: [Int64: String] = [
+            36: "return", 48: "tab", 49: "space", 51: "delete", 53: "esc",
+            76: "enter", 114: "help", 115: "home", 116: "page up", 117: "⌦",
+            119: "end", 121: "page down", 123: "←", 124: "→", 125: "↓", 126: "↑",
+            122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+            98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
+            105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17",
+            79: "F18", 80: "F19", 90: "F20"
+        ]
+        if let name = special[keyCode] { return name }
+
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let layoutPointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+        else { return "キーコード \(keyCode)" }
+        let layoutData = Unmanaged<CFData>.fromOpaque(layoutPointer).takeUnretainedValue() as Data
+
+        var deadKeyState: UInt32 = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        var length = 0
+        let status = layoutData.withUnsafeBytes { buffer -> OSStatus in
+            guard let layout = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else {
+                return OSStatus(paramErr)
+            }
+            return UCKeyTranslate(
+                layout, UInt16(keyCode), UInt16(kUCKeyActionDisplay), 0,
+                UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysBit),
+                &deadKeyState, chars.count, &length, &chars
+            )
+        }
+        guard status == noErr, length > 0 else { return "キーコード \(keyCode)" }
+        return String(utf16CodeUnits: chars, count: length).uppercased()
+    }
+}
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -16,6 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var inputMonitoringItem: NSMenuItem?
     private var permissionTimer: Timer?
     private var launchAtLoginItem: NSMenuItem?
+    fileprivate var shortcut = Shortcut.load()
+    fileprivate var isRecordingShortcut = false
+    private var toggleItem: NSMenuItem?
+    private var fnEscItem: NSMenuItem?
+    private var shiftFnItem: NSMenuItem?
+    private var customShortcutItem: NSMenuItem?
+    private var shortcutRecorder: ShortcutRecorder?
 
     static func main() {
         let app = NSApplication.shared
@@ -41,9 +134,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let menu = NSMenu()
         menu.delegate = self
-        let toggle = NSMenuItem(title: "切り替える (Shift + fn)", action: #selector(toggleFromMenu), keyEquivalent: "")
+        let toggle = NSMenuItem(title: "", action: #selector(toggleFromMenu), keyEquivalent: "")
         toggle.target = self
+        toggleItem = toggle
         menu.addItem(toggle)
+        menu.addItem(.separator())
+
+        let shortcutParent = NSMenuItem(title: "ショートカット", action: nil, keyEquivalent: "")
+        let shortcutMenu = NSMenu()
+        let fnEsc = NSMenuItem(title: "fn + esc", action: #selector(selectFnEsc), keyEquivalent: "")
+        fnEsc.target = self
+        fnEscItem = fnEsc
+        shortcutMenu.addItem(fnEsc)
+        let shiftFn = NSMenuItem(title: "⇧ + fn", action: #selector(selectShiftFn), keyEquivalent: "")
+        shiftFn.target = self
+        shiftFnItem = shiftFn
+        shortcutMenu.addItem(shiftFn)
+        shortcutMenu.addItem(.separator())
+        let custom = NSMenuItem(title: "その他のキーを設定…", action: #selector(recordShortcut), keyEquivalent: "")
+        custom.target = self
+        customShortcutItem = custom
+        shortcutMenu.addItem(custom)
+        shortcutParent.submenu = shortcutMenu
+        menu.addItem(shortcutParent)
+        updateShortcutMenu()
         menu.addItem(.separator())
         let permission = NSMenuItem(title: "入力監視を許可…", action: #selector(requestInputMonitoring), keyEquivalent: "")
         permission.target = self
@@ -73,7 +187,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard CGPreflightListenEventAccess() else { return }
         if let eventTap, CFMachPortIsValid(eventTap) { return }
 
-        let mask = CGEventMask(1 << CGEventType.flagsChanged.rawValue)
+        let mask = CGEventMask(
+            (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
+        )
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo else { return Unmanaged.passUnretained(event) }
             let app = Unmanaged<AppDelegate>.fromOpaque(userInfo).takeUnretainedValue()
@@ -82,14 +198,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if let tap = app.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
                 return Unmanaged.passUnretained(event)
             }
+            guard !app.isRecordingShortcut else { return Unmanaged.passUnretained(event) }
 
-            let flags = event.flags
-            let comboDown = flags.contains(.maskShift) && flags.contains(.maskSecondaryFn)
-            if comboDown && !app.shortcutIsDown {
-                app.shortcutIsDown = true
-                DispatchQueue.main.async { app.toggle() }
-            } else if !comboDown {
-                app.shortcutIsDown = false
+            let shortcut = app.shortcut
+            let activeModifiers = event.flags.intersection(relevantModifiers)
+
+            if let keyCode = shortcut.keyCode {
+                if type == .keyDown,
+                   event.getIntegerValueField(.keyboardEventKeycode) == keyCode,
+                   event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+                   activeModifiers == shortcut.modifiers {
+                    DispatchQueue.main.async { app.toggle() }
+                }
+            } else if type == .flagsChanged {
+                let comboDown = activeModifiers == shortcut.modifiers
+                if comboDown && !app.shortcutIsDown {
+                    app.shortcutIsDown = true
+                    DispatchQueue.main.async { app.toggle() }
+                } else if !comboDown {
+                    app.shortcutIsDown = false
+                }
             }
             return Unmanaged.passUnretained(event)
         }
@@ -146,6 +274,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleFromMenu() { toggle() }
+
+    @objc private func selectFnEsc() { setShortcut(.fnEsc) }
+
+    @objc private func selectShiftFn() { setShortcut(.shiftFn) }
+
+    @objc private func recordShortcut() {
+        guard shortcutRecorder == nil else { return }
+        isRecordingShortcut = true
+        let recorder = ShortcutRecorder { [weak self] captured in
+            guard let self else { return }
+            self.isRecordingShortcut = false
+            self.shortcutRecorder = nil
+            if let captured { self.setShortcut(captured) }
+        }
+        shortcutRecorder = recorder
+        recorder.begin()
+    }
+
+    private func setShortcut(_ newShortcut: Shortcut) {
+        shortcut = newShortcut
+        newShortcut.save()
+        shortcutIsDown = false
+        updateShortcutMenu()
+    }
+
+    private func updateShortcutMenu() {
+        toggleItem?.title = "切り替える (\(shortcut.displayName))"
+        fnEscItem?.state = shortcut == .fnEsc ? .on : .off
+        shiftFnItem?.state = shortcut == .shiftFn ? .on : .off
+        let isCustom = shortcut != .fnEsc && shortcut != .shiftFn
+        customShortcutItem?.state = isCustom ? .on : .off
+        customShortcutItem?.title = isCustom
+            ? "その他のキーを設定… (現在: \(shortcut.displayName))"
+            : "その他のキーを設定…"
+    }
 
     private func toggle() {
         let newValue = !readPreference()
@@ -243,6 +406,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if alert.runModal() == .alertFirstButtonReturn {
             SMAppService.openSystemSettingsLoginItems()
         }
+    }
+}
+
+private final class ShortcutRecorder: NSObject {
+    private let panel: NSPanel
+    private let instructionLabel = NSTextField(labelWithString: "新しいショートカットのキーを押してください")
+    private let previewLabel = NSTextField(labelWithString: " ")
+    private var keyMonitor: Any?
+    private var heldModifiers: CGEventFlags = []
+    private let completion: (Shortcut?) -> Void
+    private var finished = false
+
+    init(completion: @escaping (Shortcut?) -> Void) {
+        self.completion = completion
+        panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 170),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+        panel.title = "ショートカットの設定"
+        panel.isReleasedWhenClosed = false
+
+        let content = NSView(frame: panel.contentLayoutRect)
+
+        instructionLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        instructionLabel.alignment = .center
+        instructionLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        previewLabel.font = .monospacedSystemFont(ofSize: 18, weight: .medium)
+        previewLabel.alignment = .center
+        previewLabel.textColor = .secondaryLabelColor
+        previewLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let hintLabel = NSTextField(
+            wrappingLabelWithString: "修飾キー(fn、⇧、⌃、⌥、⌘)+キー、または修飾キーを2つ以上押して離すと設定されます。esc キー単独でキャンセルします。"
+        )
+        hintLabel.font = .systemFont(ofSize: 11)
+        hintLabel.textColor = .secondaryLabelColor
+        hintLabel.alignment = .center
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let cancelButton = NSButton(title: "キャンセル", target: self, action: #selector(cancel))
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+
+        content.addSubview(instructionLabel)
+        content.addSubview(previewLabel)
+        content.addSubview(hintLabel)
+        content.addSubview(cancelButton)
+        NSLayoutConstraint.activate([
+            instructionLabel.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            instructionLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            instructionLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            previewLabel.topAnchor.constraint(equalTo: instructionLabel.bottomAnchor, constant: 10),
+            previewLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            previewLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            hintLabel.topAnchor.constraint(equalTo: previewLabel.bottomAnchor, constant: 10),
+            hintLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            hintLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            cancelButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            cancelButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16)
+        ])
+        panel.contentView = content
+    }
+
+    func begin() {
+        NSApp.activate(ignoringOtherApps: true)
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            self?.handle(event)
+            return nil
+        }
+    }
+
+    private func handle(_ event: NSEvent) {
+        let activeModifiers = (event.cgEvent?.flags ?? []).intersection(relevantModifiers)
+        if event.type == .keyDown {
+            if event.keyCode == 53 && activeModifiers.isEmpty {
+                finish(nil)
+                return
+            }
+            let candidate = Shortcut(keyCode: Int64(event.keyCode), modifiers: activeModifiers)
+            if candidate.isValid {
+                finish(candidate)
+            } else {
+                instructionLabel.stringValue = "修飾キーと組み合わせてください"
+                NSSound.beep()
+            }
+        } else {
+            heldModifiers.formUnion(activeModifiers)
+            if activeModifiers.isEmpty {
+                let candidate = Shortcut(keyCode: nil, modifiers: heldModifiers)
+                heldModifiers = []
+                previewLabel.stringValue = " "
+                if candidate.isValid { finish(candidate) }
+            } else {
+                previewLabel.stringValue = Shortcut(keyCode: nil, modifiers: activeModifiers).displayName
+            }
+        }
+    }
+
+    @objc private func cancel() { finish(nil) }
+
+    private func finish(_ shortcut: Shortcut?) {
+        guard !finished else { return }
+        finished = true
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        panel.orderOut(nil)
+        completion(shortcut)
     }
 }
 

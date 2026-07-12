@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-FnSwitch is a macOS menu bar app that switches the function keys between two modes with `Shift + fn`:
+FnSwitch is a macOS menu bar app that switches the function keys between two modes with `fn + esc` (customizable):
 
 - Standard function keys: F1, F2, and so on
 - Special features: display brightness, volume, media controls, and so on
@@ -20,6 +20,8 @@ On first launch, allow FnSwitch under **System Settings > Privacy & Security > I
 
 The menu bar shows `F1` in standard function key mode and `☀︎` in special feature mode. When the mode changes, FnSwitch briefly displays the current mode in the center of the screen. The menu also displays the installed FnSwitch version.
 
+The toggle shortcut defaults to `fn + esc`. Use the **Shortcut** submenu to pick a preset (`fn + esc`, `⇧ + fn`) or choose **Set another key…** to record any combination: press a modifier-plus-key combination, or press and release two or more modifier keys together. Press `esc` alone to cancel recording.
+
 ## Build an installer package
 
 Before notarizing for the first time, store your Apple notarization credentials in the login keychain. The app-specific password is not saved in this repository.
@@ -28,7 +30,7 @@ Before notarizing for the first time, store your Apple notarization credentials 
 ./scripts/store-notary-credentials.sh
 ```
 
-Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.1.2.pkg`, submit it for notarization, staple the notarization ticket, and validate the result. The Installer window and package metadata both display version `0.1.2`.
+Then build the app, sign it with Developer ID, create `dist/FnSwitch-0.2.0.pkg`, submit it for notarization, staple the notarization ticket, and validate the result. The Installer window and package metadata both display version `0.2.0`.
 
 ```sh
 ./scripts/build-installer.sh
